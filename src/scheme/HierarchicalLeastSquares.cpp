@@ -51,9 +51,11 @@ void HierarchicalLeastSquares::updateComputationData_(const LinearizedControlPro
   Memory * memory = static_cast<Memory *>(data);
 
   // If some events require to rebuild the data, we skip all other events.
+  // The hierarchical solvers have no incremental task addition/removal: a change of the tasks also rebuilds the data
   for(const auto & e : memory->events())
   {
-    if(e.type() == EventType::SubstitutionAddition || e.type() == EventType::SubstitutionRemoval)
+    if(e.type() == EventType::SubstitutionAddition || e.type() == EventType::SubstitutionRemoval
+       || e.type() == EventType::TaskAddition || e.type() == EventType::TaskRemoval)
     {
       resetComputationData(problem, memory);
       return;

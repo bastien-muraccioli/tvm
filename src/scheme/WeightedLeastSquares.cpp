@@ -18,9 +18,11 @@ namespace scheme
 using namespace internal;
 using VET = requirements::ViolationEvaluationType;
 
-const internal::SchemeAbilities WeightedLeastSquares::abilities_ = {2,
-                                                                    {{0, {true, {VET::L2}}}, {1, {false, {VET::L2}}}},
-                                                                    true};
+// Levels >= 2 are emulated by scalarization and have the abilities of level 1
+const internal::SchemeAbilities WeightedLeastSquares::abilities_ = {
+    2,
+    {{0, {true, {VET::L2}}}, {1, {false, {VET::L2}}}, {GeneralLevel, {false, {VET::L2}}}},
+    true};
 
 bool WeightedLeastSquares::solve_(const LinearizedControlProblem & problem,
                                   internal::ProblemComputationData * data) const

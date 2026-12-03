@@ -1,5 +1,6 @@
 /* Copyright 2022 CNRS-AIST JRL and CNRS-UM LIRMM */
-#if TVM_WITH_LEXLS
+#include <tvm/supported_solvers.h>
+#ifdef TVM_USE_LEXLS
 #  include <tvm/solver/LexLSHierarchicalLeastSquareSolver.h>
 #endif
 
@@ -9,6 +10,7 @@
 #include <tvm/function/IdentityFunction.h>
 #include <tvm/scheme/HierarchicalLeastSquares.h>
 #include <tvm/scheme/WeightedLeastSquares.h>
+#include <tvm/solver/defaultLeastSquareSolver.h>
 #include <tvm/task_dynamics/None.h>
 
 #include <Eigen/SVD>
@@ -32,7 +34,7 @@ MatrixXd pinv(const MatrixConstRef & M, double eps = 1e-10)
          * svd.matrixU().leftCols(r).transpose();
 }
 
-#if TVM_WITH_LEXLS
+#ifdef TVM_USE_LEXLS
 TEST_CASE("LexLSHierarchicalLeastSquareSolver")
 {
   VariablePtr x = Space(6).createVariable("x");
@@ -179,5 +181,85 @@ TEST_CASE("HierarchicalLeastSquares")
     FAST_CHECK_EQ(x->value()[0], doctest::Approx(1).epsilon(1e-10));
     FAST_CHECK_EQ(y->value()[0], doctest::Approx(-1).epsilon(1e-10));
   }
+
+  SUBCASE("Task addition and removal between two solves")
+  {
+    VariablePtr x = Space(1).createVariable("x");
+    VariablePtr y = Space(1).createVariable("y");
+
+    LinearizedControlProblem pb;
+    pb.add(-1. <= x <= 1., {PriorityLevel(0)});
+    MatrixXd one = MatrixXd::Ones(1, 1);
+    VectorXd half = VectorXd::Constant(1, 0.5), two = VectorXd::Constant(1, 2.);
+    pb.add(one * x - half == 0., {PriorityLevel(1)});
+    pb.add(one * y == 0., {PriorityLevel(2)});
+
+    scheme::HierarchicalLeastSquares solver(LexLSHLSSolverOptions{});
+    REQUIRE(solver.solve(pb));
+    FAST_CHECK_EQ(x->value()[0], doctest::Approx(0.5).epsilon(1e-10));
+    FAST_CHECK_EQ(y->value()[0], doctest::Approx(0).epsilon(1e-10));
+
+    // Tasks added after the first solve: x = y at level 0, and x + y = 2 at level 1 with x = 0.5, so that x minimizes
+    // (x - 0.5)^2 + (2x - 2)^2: x = y = 0.9
+    auto t = pb.add(one * x + one * y - two == 0., {PriorityLevel(1)});
+    pb.add(one * x - one * y == 0., {PriorityLevel(0)});
+    REQUIRE(solver.solve(pb));
+    FAST_CHECK_EQ(x->value()[0], doctest::Approx(0.9).epsilon(1e-8));
+    FAST_CHECK_EQ(y->value()[0], doctest::Approx(0.9).epsilon(1e-8));
+
+    // Removed again
+    pb.remove(*t);
+    REQUIRE(solver.solve(pb));
+    FAST_CHECK_EQ(x->value()[0], doctest::Approx(0.5).epsilon(1e-8));
+    FAST_CHECK_EQ(y->value()[0], doctest::Approx(0.5).epsilon(1e-8));
+  }
+
+  SUBCASE("Weight change between two solves")
+  {
+    VariablePtr x = Space(1).createVariable("x");
+
+    LinearizedControlProblem pb;
+    MatrixXd one = MatrixXd::Ones(1, 1);
+    VectorXd v1 = VectorXd::Ones(1);
+    // Two conflicting tasks of the same level: x = 1 and x = -1
+    auto t1 = pb.add(one * x - v1 == 0., {PriorityLevel(1), Weight(1.)});
+    auto t2 = pb.add(one * x + v1 == 0., {PriorityLevel(1), Weight(1.)});
+
+    scheme::HierarchicalLeastSquares solver(LexLSHLSSolverOptions{});
+    REQUIRE(solver.solve(pb));
+    FAST_CHECK_EQ(x->value()[0], doctest::Approx(0).epsilon(1e-10));
+
+    // The heavier task wins
+    t2->requirements.weight() = 4.;
+    REQUIRE(solver.solve(pb));
+    const double x2 = x->value()[0];
+    FAST_CHECK_LT(x2, -0.5);
+
+    t1->requirements.weight() = 4.;
+    REQUIRE(solver.solve(pb));
+    FAST_CHECK_EQ(x->value()[0], doctest::Approx(0).epsilon(1e-10));
+  }
 }
 #endif
+
+TEST_CASE("WeightedLeastSquares scalarization")
+{
+  // The weighted scheme emulates the levels >= 2 with weights
+  VariablePtr x = Space(1).createVariable("x");
+
+  LinearizedControlProblem pb;
+  pb.add(x - 1. * VectorXd::Ones(1) == 0., {PriorityLevel(2)});
+  pb.add(x + 1. * VectorXd::Ones(1) == 0., {PriorityLevel(3)});
+
+  scheme::WeightedLeastSquares solver(solver::DefaultLSSolverOptions{});
+  FAST_CHECK_UNARY(solver.solve(pb));
+  // Level 2 dominates level 3
+  FAST_CHECK_GT(x->value()[0], 0.9);
+  FAST_CHECK_LT(x->value()[0], 1.);
+
+  // Inequalities are still restricted to level 0
+  LinearizedControlProblem pbIneq;
+  pbIneq.add(x >= 0., {PriorityLevel(2)});
+  scheme::WeightedLeastSquares solverIneq(solver::DefaultLSSolverOptions{});
+  CHECK_THROWS(solverIneq.solve(pbIneq));
+}

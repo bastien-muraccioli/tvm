@@ -172,10 +172,53 @@ int HierarchicalLeastSquareSolver::constraintSize(const constraint::abstract::Li
 }
 
 void HierarchicalLeastSquareSolver::process(const internal::SolverEvents & se)
-{ throw std::runtime_error("[HierarchicalLeastSquareSolver::process] Not implemented yet"); }
+{
+  // Only the weight changes are processed incrementally: the hierarchical scheme rebuilds the data on the other
+  // changes of the problem
+  if(!se.addedConstraints().empty() || !se.removedConstraints().empty() || !se.addedBounds().empty()
+     || !se.removedBounds().empty() || !se.addedObjectives().empty() || !se.removedObjectives().empty()
+     || updateVariables(se))
+  {
+    throw std::runtime_error("[HierarchicalLeastSquareSolver::process] Not implemented yet for changes other than the "
+                             "weights");
+  }
+  updateWeights(se);
+}
 
 void HierarchicalLeastSquareSolver::updateWeights(const internal::SolverEvents & se)
-{ throw std::runtime_error("[HierarchicalLeastSquareSolver::updateWeights] Not implemented yet"); }
+{
+  auto update = [&](AssignmentPtrVector & assignments, bool scalar, bool vector) {
+    for(auto & a : assignments)
+    {
+      bool needReprocess = (scalar && !a->assignment.changeScalarWeightIsAllowed())
+                           || (vector && !a->assignment.changeVectorWeightIsAllowed());
+      if(needReprocess)
+      {
+        a->assignment = tvm::scheme::internal::Assignment::reprocess(a->assignment, variables(), substitutions());
+      }
+      else
+      {
+        a->assignment.onUpdateWeights(scalar, vector);
+      }
+    }
+  };
+  for(const auto & e : se.weightEvents())
+  {
+    auto [c, scalar, vector] = e;
+    // The constraint is at a single level, in one of the maps
+    for(auto * maps : {&equalityConstraintToAssignments_, &inequalityConstraintToAssignments_})
+    {
+      for(auto & m : *maps)
+      {
+        auto it = m.find(c);
+        if(it != m.end())
+        {
+          update(it->second, scalar, vector);
+        }
+      }
+    }
+  }
+}
 
 bool HierarchicalLeastSquareSolver::updateVariables(const internal::SolverEvents & se)
 { return (!se.removedVariables().empty() || !se.addedVariables().empty()) || se.hasHiddenVariableChange(); }
