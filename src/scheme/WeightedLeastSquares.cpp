@@ -50,7 +50,12 @@ void WeightedLeastSquares::updateComputationData_(const LinearizedControlProblem
     // If some events require to rebuild the data, we skip all other events.
     for(const auto & e : memory->events())
     {
-      if(e.type() == EventType::SubstitutionAddition || e.type() == EventType::SubstitutionRemoval)
+      // The incremental update of task additions/removals does not keep the substituted constraints consistent: after
+      // adding/removing a task (with the joint torques substituted through the dynamics), some constraints on the
+      // substituted variables (e.g. torque bounds) are no longer enforced by the solver. Rebuild in that case too.
+      const bool taskChange = e.type() == EventType::TaskAddition || e.type() == EventType::TaskRemoval;
+      if(e.type() == EventType::SubstitutionAddition || e.type() == EventType::SubstitutionRemoval
+         || (taskChange && !problem.substitutions().substitutions().empty()))
       {
         resetComputationData(problem, memory);
         return;
